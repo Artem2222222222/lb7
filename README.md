@@ -309,6 +309,65 @@ docker compose exec web python manage.py seed_catalog --images
 Команда создаёт 10 категорий и 30 товаров (фото рисуются Pillow), повторный запуск не
 создаёт дублей и сообщает «новых 0».
 
+## Прод-стенд, релизы и восстановление (лабораторная №7)
+
+### Развёртывание стенда
+
+```bash
+cp .env.prod.example .env.prod     # заполнить POSTGRES_PASSWORD и SECRET_KEY
+
+# Самоподписанный сертификат: ключи в репозиторий не коммитим.
+# openssl из Git for Windows; в Git Bash путь к нему — /usr/bin/openssl
+"/c/Program Files/Git/usr/bin/openssl.exe" req -x509 -nodes -newkey rsa:2048 -days 365 \
+  -keyout nginx/certs/localhost.key -out nginx/certs/localhost.crt \
+  -subj "//CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+docker compose -f docker-compose.prod.yml --env-file .env.prod ps -a
+curl -k https://localhost/healthz/        # {"status": "ok", "version": "1.0.1"}
+```
+
+Цепочка запуска: `db` (healthy) → `migrate` (одноразовый контейнер применяет миграции) →
+`web` (gunicorn, healthcheck по `/healthz/`) → `nginx` (80 и 443, редирект HTTP → HTTPS).
+Статика и медиа живут в томах `static_data` и `media_data`, поэтому `nginx` раздаёт их сам.
+
+Образ тегируется `shop-web:${APP_VERSION}`, поэтому откат на предыдущую версию — это
+`APP_VERSION=1.0.0 … up -d --no-build` (образ предыдущего релиза уже собран).
+
+### git-flow: релиз и hotfix
+
+- разработка идёт в `develop`; релиз — ветка `release/x.y.z` → Pull Request в `main`
+  **merge-коммитом** (не squash, чтобы коммиты релиза остались в истории `main`) → тег `vX.Y.Z` →
+  слияние релиза обратно в `develop` и удаление ветки;
+- hotfix — ветка от `main`, после мёржа — тег `vX.Y.Z` и слияние в `develop`;
+- ветка по умолчанию — `develop`; `main` и `develop` защищены: без Pull Request туда не записать,
+  force-push и удаление веток запрещены.
+
+Версия приложения живёт в `config/__init__.py` и обязана совпадать с тегом: её отдаёт `/healthz/`,
+по ней видно, что именно развёрнуто.
+
+### Телефоны покупателей
+
+Форма оформления заказа и API приводят номер к единому виду `+7XXXXXXXXXX`
+(`orders/validators.py`): `8 (913) 123-45-67`, `+7 913 123 45 67`, `89131234567`, `9131234567`
+дают `+79131234567`. Поддерживаются только российские номера: всё остальное отклоняется
+сообщением «Введите российский номер телефона…» — в форме под полем, в API ответом 400.
+
+### Резервная копия и восстановление
+
+```bash
+mkdir -p backups      # папка в .gitignore и .dockerignore: тут персональные данные покупателей
+
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T db \
+  pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc > backups/shop-$(date +%F).dump
+
+docker compose -f docker-compose.prod.yml --env-file .env.prod cp backups/shop-2026-12-22.dump db:/tmp/restore.dump
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T db \
+  sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists /tmp/restore.dump'
+```
+
+`--clean` удаляет объекты перед созданием заново, `--if-exists` не даёт ругаться на то, чего нет.
+
 ## Корзина, заказы и письма (лабораторная №6)
 
 ### Как устроено
