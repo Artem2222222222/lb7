@@ -1,0 +1,50 @@
+services:
+  db:
+    image: postgres:16
+    restart: always
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    restart: unless-stopped
+    build:
+      context: .
+      args:
+        REQUIREMENTS: requirements/dev.txt
+    command: python manage.py runserver 0.0.0.0:8000
+    volumes:
+      # Код монтируется с хоста: правки видны в контейнере без пересборки.
+      - .:/app
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      # Внутри compose база доступна по имени сервиса, поэтому localhost здесь не работает.
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      # Письма уходят в Mailpit по имени сервиса, как и запросы к базе.
+      EMAIL_HOST: mailpit
+      EMAIL_PORT: 1025
+    depends_on:
+      db:
+        condition: service_healthy
+
+  mailpit:
+    image: axllent/mailpit
+    ports:
+      # Веб-интерфейс почтовой ловушки: SMTP-порт 1025 наружу не публикуем.
+      - "8025:8025"
+
+volumes:
+  pgdata:

@@ -1,0 +1,16 @@
+# Единые переводы строк: в репозитории всегда LF, иначе shell-скрипты
+# ломаются в Linux-контейнерах (см. лабораторную №7).
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+*.png binary
+*.jpg binary
+*.pdf binary

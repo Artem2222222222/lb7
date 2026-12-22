@@ -1,0 +1,36 @@
+"""Письма по заказам. Ошибка почты не должна ломать уже оформленный заказ."""
+
+import logging
+
+from django.core.mail import send_mail
+from django.template.loader import render_to_string
+
+from .models import Order
+
+logger = logging.getLogger(__name__)
+
+
+def _send(order, template, subject):
+    body = render_to_string(template, {"order": order})
+    try:
+        # None вместо адреса отправителя — «взять DEFAULT_FROM_EMAIL».
+        send_mail(subject, body, None, [order.email])
+    except OSError:
+        # Заказ уже сохранён: из-за недоступной почты покупатель не должен видеть 500.
+        logger.exception("Не удалось отправить письмо по заказу №%s", order.pk)
+
+
+def send_order_placed(order_id):
+    """Письмо «заказ оформлен». Принимает id: функция пригодна для фоновой очереди."""
+    order = Order.objects.prefetch_related("items").get(pk=order_id)
+    _send(order, "orders/email/order_placed.txt", f"Заказ №{order.pk} оформлен")
+
+
+def send_status_changed(order_id):
+    """Письмо о смене статуса заказа."""
+    order = Order.objects.get(pk=order_id)
+    _send(
+        order,
+        "orders/email/status_changed.txt",
+        f"Заказ №{order.pk}: {order.get_status_display().lower()}",
+    )

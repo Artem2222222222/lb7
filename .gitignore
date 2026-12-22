@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+venv/
+.venv/
+env/
+
+# Django
+db.sqlite3
+db.sqlite3-journal
+staticfiles/
+media/
+*.log
+
+# Секреты: .env в репозиторий не коммитим
+.env
+.env.*
+!.env.example
+
+# Редакторы
+.idea/
+.vscode/
+*.swp
+
+# Служебное
+.tmp/
+pgdata/
+.pre-commit/
+.ruff_cache/
+.coverage
+htmlcov/

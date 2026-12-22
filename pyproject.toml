@@ -1,0 +1,21 @@
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+exclude = ["venv", ".git", "**/migrations/**"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "DJ"]
+
+[tool.ruff.lint.per-file-ignores]
+# В настройках используются звездочные импорты из base.py.
+"config/settings/dev.py" = ["F403", "F405"]
+"config/settings/prod.py" = ["F403", "F405"]
+"config/settings/test.py" = ["F403", "F405"]
+
+[tool.coverage.run]
+source = ["."]
+omit = ["*/migrations/*", "*/tests/*", "config/*", "manage.py"]
+
+[tool.coverage.report]
+skip_covered = true
+show_missing = true
