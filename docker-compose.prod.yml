@@ -54,6 +54,9 @@ services:
         condition: service_completed_successfully
     healthcheck:
       # curl в slim-образе нет, поэтому проверяем через стандартную библиотеку.
+      # Проверка идёт по HTTP внутри docker-сети и не должна попадать под редирект
+      # на HTTPS: именно для этого в prod.py есть SECURE_REDIRECT_EXEMPT для /healthz/.
+      # Если убрать эту настройку, healthcheck начнёт получать 301 и контейнер станет unhealthy.
       test:
         - CMD
         - python
