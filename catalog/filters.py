@@ -1,4 +1,5 @@
 import django_filters
+from django.db.models import Q
 
 from .models import Category, Product
 
@@ -42,7 +43,14 @@ class ProductFilter(django_filters.FilterSet):
         return queryset.filter(category_id__in=category.get_descendant_ids())
 
     def filter_in_stock(self, queryset, name, value):
-        return queryset.filter(stock__gt=0) if value else queryset
+        if not value:
+            return queryset
+        # Товар с вариантами «в наличии» тогда, когда в наличии его вариант:
+        # собственный stock такого товара в продаже не участвует.
+        return queryset.filter(
+            Q(variants__isnull=True, stock__gt=0)
+            | Q(variants__is_active=True, variants__stock__gt=0)
+        ).distinct()
 
     def filter_on_sale(self, queryset, name, value):
         return queryset.filter(old_price__isnull=False) if value else queryset

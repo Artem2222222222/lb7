@@ -10,10 +10,15 @@
       {% if product.rating %}★ {{ product.rating|floatformat:1 }} ({{ product.reviews_count }}){% else %}нет отзывов{% endif %}
     </div>
     <div class="mt-auto">
-      <span class="fs-5 fw-bold">{{ product.price|floatformat:"0g" }} ₽</span>
-      {% if product.old_price %}
-        <s class="text-muted ms-1">{{ product.old_price|floatformat:"0g" }} ₽</s>
-        <span class="badge bg-danger">−{{ product.discount_percent }}%</span>
+      {% if product.variants_count %}
+        <span class="fs-5 fw-bold">от {{ product.variants_price_min|default:product.price|floatformat:"0g" }} ₽</span>
+        <span class="badge bg-secondary">{{ product.variants_count }} вар.</span>
+      {% else %}
+        <span class="fs-5 fw-bold">{{ product.price|floatformat:"0g" }} ₽</span>
+        {% if product.old_price %}
+          <s class="text-muted ms-1">{{ product.old_price|floatformat:"0g" }} ₽</s>
+          <span class="badge bg-danger">−{{ product.discount_percent }}%</span>
+        {% endif %}
       {% endif %}
       {% if not product.in_stock %}<div class="text-danger small">нет в наличии</div>{% endif %}
     </div>

@@ -1,5 +1,6 @@
 """API каталога: те же фильтры, что у HTML-витрины (общий ProductFilter)."""
 
+from django.db.models import Prefetch
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import permissions, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -7,7 +8,7 @@ from rest_framework.response import Response
 from rest_framework.routers import DefaultRouter
 
 from .filters import ProductFilter
-from .models import Category, Product, Review
+from .models import Category, Product, ProductVariant, Review
 from .serializers import CategorySerializer, ProductSerializer, ReviewSerializer
 
 
@@ -33,6 +34,11 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
             Product.objects.active()
             .select_related("category__parent")
             .with_rating()
+            .with_variants_stats()
+            .prefetch_related(
+                # Клиенту нужны только варианты в продаже: снятые с продажи не предлагаем.
+                Prefetch("variants", queryset=ProductVariant.objects.filter(is_active=True))
+            )
             .order_by("-created_at")
         )
 

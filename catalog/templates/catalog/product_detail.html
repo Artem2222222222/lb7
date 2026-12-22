@@ -15,10 +15,46 @@
     <h1 class="h3">{{ product.name }}</h1>
     <p class="text-muted small">Артикул {{ product.sku }}
       {% if product.rating %}· ★ {{ product.rating|floatformat:1 }} ({{ product.reviews_count }} отз.){% endif %}</p>
-    <p class="fs-3 fw-bold">{{ product.price|floatformat:"2g" }} ₽
-      {% if product.old_price %}<s class="fs-5 text-muted">{{ product.old_price|floatformat:"2g" }} ₽</s>{% endif %}</p>
-    <p>{% if product.in_stock %}В наличии: {{ product.stock }} шт.{% else %}<span class="text-danger">Нет в наличии</span>{% endif %}</p>
-    {% if product.in_stock %}
+    {% if variants %}
+      <p class="fs-3 fw-bold">от {{ product.variants_price_min|default:product.price|floatformat:"2g" }} ₽</p>
+    {% else %}
+      <p class="fs-3 fw-bold">{{ product.price|floatformat:"2g" }} ₽
+        {% if product.old_price %}<s class="fs-5 text-muted">{{ product.old_price|floatformat:"2g" }} ₽</s>{% endif %}</p>
+    {% endif %}
+    <p>{% if product.in_stock %}В наличии: {{ product.available_stock }} шт.{% else %}<span class="text-danger">Нет в наличии</span>{% endif %}</p>
+    {% if variants %}
+      <form method="post" action="{% url 'cart:add' product.pk %}" class="mb-3">
+        {% csrf_token %}
+        <div class="mb-2" style="max-width:320px">
+          <label class="form-label small" for="variant-select">Вариант</label>
+          <select name="variant" id="variant-select" class="form-select">
+            {% for variant in variants %}
+              <option value="{{ variant.pk }}" data-stock="{{ variant.stock }}"{% if not variant.in_stock %} disabled{% endif %}>{{ variant.name }} — {{ variant.price|floatformat:"2g" }} ₽{% if not variant.in_stock %} (нет в наличии){% endif %}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="d-flex gap-2" style="max-width:320px">
+          <input type="number" name="quantity" id="variant-quantity" value="1" min="1" max="{{ variants.0.stock }}" class="form-control">
+          <input type="hidden" name="next" value="{{ request.path }}">
+          <button class="btn btn-success text-nowrap">В корзину</button>
+        </div>
+        <p class="small text-muted mt-1 mb-0">На складе у выбранного варианта: <span id="variant-stock">{{ variants.0.stock }}</span> шт.</p>
+      </form>
+      <script>
+        (function () {
+          var select = document.getElementById("variant-select");
+          var quantity = document.getElementById("variant-quantity");
+          var stock = document.getElementById("variant-stock");
+          function sync() {
+            var option = select.options[select.selectedIndex];
+            quantity.max = option.dataset.stock;
+            stock.textContent = option.dataset.stock;
+          }
+          select.addEventListener("change", sync);
+          sync();
+        })();
+      </script>
+    {% elif product.in_stock %}
       <form method="post" action="{% url 'cart:add' product.pk %}" class="d-flex gap-2 mb-3" style="max-width:260px">
         {% csrf_token %}
         <input type="number" name="quantity" value="1" min="1" max="{{ product.stock }}" class="form-control">
