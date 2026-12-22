@@ -1,4 +1,8 @@
-"""Бизнес-логика корзины: получение корзины посетителя, количества и слияние при входе."""
+"""Бизнес-логика корзины: получение корзины посетителя, количества и слияние при входе.
+
+Правило вариантов живёт здесь, а не во view: в корзину кладётся вариант товара,
+а количество ограничивается остатком именно варианта (лаба №7, доработка №3).
+"""
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -23,28 +27,57 @@ def get_cart(request, create=False):
     return cart
 
 
-def set_quantity(cart, product, quantity):
-    """Ставит количество товара в корзине, но не больше остатка. Возвращает итоговое."""
+def resolve_variant(product, variant=None):
+    """Определяет вариант покупки: явный выбор либо товар без вариантов (тогда None).
+
+    Товар с вариантами купить «вообще» нельзя: покупатель обязан выбрать вариант,
+    иначе непонятно, чей остаток списывать.
+    """
+    if variant is not None:
+        if variant.product_id != product.pk:
+            raise ValidationError("Этот вариант относится к другому товару.")
+        if not variant.is_active:
+            raise ValidationError("Этот вариант снят с продажи.")
+        return variant
+    if product.has_variants:
+        raise ValidationError("Выберите вариант товара.")
+    return None
+
+
+def set_quantity(cart, product, quantity, variant=None):
+    """Ставит количество позиции в корзине, но не больше остатка.
+
+    Остаток берётся у варианта, если он выбран, иначе у товара (лаба №6).
+    """
     if not product.is_active:
         raise ValidationError("Товар снят с продажи.")
-    quantity = min(quantity, product.stock)
+    variant = resolve_variant(product, variant)
+    available = variant.stock if variant is not None else product.stock
+    quantity = min(quantity, available)
     if quantity <= 0:
-        CartItem.objects.filter(cart=cart, product=product).delete()
+        CartItem.objects.filter(cart=cart, product=product, variant=variant).delete()
         return 0
-    CartItem.objects.update_or_create(cart=cart, product=product, defaults={"quantity": quantity})
+    CartItem.objects.update_or_create(
+        cart=cart, product=product, variant=variant, defaults={"quantity": quantity}
+    )
     cart.save(update_fields=["updated_at"])
     return quantity
 
 
-def add_to_cart(cart, product, quantity=1):
-    """Увеличивает количество товара в корзине. Возвращает фактическое количество."""
-    current = cart.items.filter(product=product).values_list("quantity", flat=True).first() or 0
-    return set_quantity(cart, product, current + quantity)
+def add_to_cart(cart, product, quantity=1, variant=None):
+    """Увеличивает количество варианта в корзине. Возвращает фактическое количество."""
+    current = (
+        cart.items.filter(product=product, variant=variant)
+        .values_list("quantity", flat=True)
+        .first()
+        or 0
+    )
+    return set_quantity(cart, product, current + quantity, variant)
 
 
 @transaction.atomic
 def merge_carts(source, target):
     """Переносит товары из корзины гостя в корзину пользователя и удаляет корзину гостя."""
-    for item in source.items.select_related("product"):
-        add_to_cart(target, item.product, item.quantity)
+    for item in source.items.select_related("product", "variant"):
+        add_to_cart(target, item.product, item.quantity, item.variant)
     source.delete()

@@ -127,13 +127,27 @@ class Order(models.Model):
 
 
 class OrderItem(models.Model):
-    """Позиция заказа: имя и цена сохраняются снимком, а не ссылкой на каталог."""
+    """Позиция заказа: имя и цена сохраняются снимком, а не ссылкой на каталог.
+
+    Вариант (доработка №3) запоминается и ссылкой, и снимком названия: ссылка нужна,
+    чтобы вернуть остаток именно варианту, а снимок — чтобы заказ читался, даже если
+    вариант переименовали или сняли с продажи.
+    """
 
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey(
         "catalog.Product", on_delete=models.PROTECT, related_name="order_items"
     )
+    variant = models.ForeignKey(
+        "catalog.ProductVariant",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="order_items",
+        verbose_name="Вариант",
+    )
     product_name = models.CharField("Товар", max_length=200)
+    variant_name = models.CharField("Вариант товара", max_length=100, blank=True)
     price = models.DecimalField("Цена", max_digits=10, decimal_places=2)
     quantity = models.PositiveIntegerField("Количество")
 
@@ -142,6 +156,8 @@ class OrderItem(models.Model):
         verbose_name_plural = "позиции заказа"
 
     def __str__(self):
+        if self.variant_name:
+            return f"{self.product_name} ({self.variant_name}) × {self.quantity}"
         return f"{self.product_name} × {self.quantity}"
 
     @property

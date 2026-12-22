@@ -13,13 +13,21 @@ from .validators import normalize_phone
 
 
 class OrderItemSerializer(serializers.ModelSerializer):
-    """Позиция заказа: имя и цена — снимок на момент оформления."""
+    """Позиция заказа: имя, название варианта и цена — снимок на момент оформления."""
 
     total = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
 
     class Meta:
         model = OrderItem
-        fields = ["product", "product_name", "price", "quantity", "total"]
+        fields = [
+            "product",
+            "product_name",
+            "variant",
+            "variant_name",
+            "price",
+            "quantity",
+            "total",
+        ]
 
 
 class OrderStatusLogSerializer(serializers.ModelSerializer):

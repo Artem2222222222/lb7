@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from PIL import Image, ImageDraw
 
-from catalog.models import Category, Product
+from catalog.models import Category, Product, ProductVariant
 
 CATEGORIES = [
     # (slug, название, slug родителя)
@@ -306,6 +306,40 @@ COLORS = {
     "business": "#868e96",
 }
 
+# Варианты для части товаров: артикул варианта = артикул товара + «-N».
+# (название варианта, цена, остаток). У товара с вариантами собственные price и stock
+# в продаже не участвуют: покупатель выбирает вариант, и остаток списывается с него.
+VARIANTS = {
+    "NB-001": [
+        ("14 дюймов, 16 ГБ, SSD 512 ГБ", "64990", 4),
+        ("16 дюймов, 32 ГБ, SSD 1 ТБ", "84990", 3),
+    ],
+    "NB-003": [
+        ("SSD 256 ГБ", "119990", 2),
+        ("SSD 512 ГБ", "139990", 1),
+    ],
+    "SP-001": [
+        ("128 ГБ, графит", "34990", 12),
+        ("256 ГБ, лаванда", "37990", 8),
+    ],
+    "SP-003": [
+        ("128 ГБ, чёрный", "89990", 3),
+        ("512 ГБ, белый", "109990", 1),
+    ],
+    "HP-001": [
+        ("чёрный", "32990", 5),
+        ("серебристый", "33990", 4),
+    ],
+    "KT-001": [
+        ("1,7 л, белый", "2990", 25),
+        ("1,7 л, чёрный", "3190", 15),
+    ],
+    "BK-002": [
+        ("бумажная", "2490", 7),
+        ("электронная", "1490", 100),
+    ],
+}
+
 
 def make_image(sku, color):
     image = Image.new("RGB", (600, 400), color)
@@ -317,7 +351,7 @@ def make_image(sku, color):
 
 
 class Command(BaseCommand):
-    help = "Заполняет каталог демонстрационными категориями и товарами (можно запускать повторно)"
+    help = "Заполняет каталог демонстрационными категориями, товарами и вариантами"
 
     def add_arguments(self, parser):
         parser.add_argument("--images", action="store_true", help="сгенерировать картинки товаров")
@@ -348,8 +382,25 @@ class Command(BaseCommand):
             if options["images"] and not product.image:
                 product.image.save(f"{sku.lower()}.png", make_image(sku, COLORS[category_slug]))
 
+        variants_count = 0
+        for sku, rows in VARIANTS.items():
+            product = Product.objects.get(sku=sku)
+            for position, (variant_name, variant_price, variant_stock) in enumerate(rows, start=1):
+                ProductVariant.objects.update_or_create(
+                    sku=f"{sku}-{position}",
+                    defaults={
+                        "product": product,
+                        "name": variant_name,
+                        "price": Decimal(variant_price),
+                        "stock": variant_stock,
+                        "position": position,
+                    },
+                )
+                variants_count += 1
+
         self.stdout.write(
             self.style.SUCCESS(
-                f"Категорий: {len(categories)}, товаров: {len(PRODUCTS)} (новых {created_count})"
+                f"Категорий: {len(categories)}, товаров: {len(PRODUCTS)} (новых {created_count}), "
+                f"вариантов: {variants_count}"
             )
         )

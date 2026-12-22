@@ -2,7 +2,7 @@
 
 Ваш заказ №{{ order.pk }} оформлен.
 {% for item in order.items.all %}
-- {{ item.product_name }} × {{ item.quantity }} = {{ item.total }} ₽{% endfor %}
+- {{ item.product_name }}{% if item.variant_name %} ({{ item.variant_name }}){% endif %} × {{ item.quantity }} = {{ item.total }} ₽{% endfor %}
 
 Товары: {{ order.subtotal }} ₽{% if order.discount %}
 Скидка: −{{ order.discount }} ₽{% endif %}
