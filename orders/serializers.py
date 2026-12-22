@@ -5,9 +5,11 @@ OrderSerializer целиком только для чтения: суммы, с�
 то, что вводит покупатель, — те же поля, что у CheckoutForm.
 """
 
+from django.core.exceptions import ValidationError
 from rest_framework import serializers
 
 from .models import Order, OrderItem, OrderStatusLog
+from .validators import normalize_phone
 
 
 class OrderItemSerializer(serializers.ModelSerializer):
@@ -83,6 +85,14 @@ class CheckoutSerializer(serializers.ModelSerializer):
             "comment",
             "promo_code",
         ]
+
+    def validate_phone(self, value):
+        # DRF не понимает ValidationError из Django и вернул бы 500,
+        # поэтому переводим её в serializers.ValidationError — ответ 400 у поля phone.
+        try:
+            return normalize_phone(value)
+        except ValidationError as error:
+            raise serializers.ValidationError(error.messages) from error
 
 
 class StatusChangeSerializer(serializers.Serializer):
