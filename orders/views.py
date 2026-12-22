@@ -76,7 +76,9 @@ class OrderDetailView(LoginRequiredMixin, DetailView):
     def get_queryset(self):
         # Чужой заказ просто «не существует»: /orders/5/ чужого покупателя даёт 404,
         # а не 403 — так мы не подтверждаем даже сам факт, что заказ №5 есть.
-        return Order.objects.filter(user=self.request.user).prefetch_related("items", "history")
+        return Order.objects.filter(user=self.request.user).prefetch_related(
+            "items", "history", "payments"
+        )
 
 
 @login_required

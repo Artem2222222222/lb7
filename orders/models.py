@@ -48,6 +48,7 @@ class Order(models.Model):
 
     class Status(models.TextChoices):
         NEW = "new", "Новый"
+        PAID = "paid", "Оплачен"
         CONFIRMED = "confirmed", "Подтверждён"
         SHIPPED = "shipped", "Передан в доставку"
         DELIVERED = "delivered", "Доставлен"
@@ -58,8 +59,13 @@ class Order(models.Model):
         COURIER = "courier", "Курьер"
 
     # Из какого статуса в какие можно перейти.
+    # Оплата (доработка №8) встроена в цепочку new → paid → confirmed: подтвердить
+    # заказ можно только после успешного платежа. Оплаченный заказ покупатель уже
+    # не отменяет — отмена оплаченного заказа это возврат денег, а его делает
+    # менеджер (Status.PAID → Status.CANCELLED).
     TRANSITIONS = {
-        Status.NEW: {Status.CONFIRMED, Status.CANCELLED},
+        Status.NEW: {Status.PAID, Status.CANCELLED},
+        Status.PAID: {Status.CONFIRMED, Status.CANCELLED},
         Status.CONFIRMED: {Status.SHIPPED, Status.CANCELLED},
         Status.SHIPPED: {Status.DELIVERED},
         Status.DELIVERED: set(),
@@ -123,6 +129,12 @@ class Order(models.Model):
     @property
     def can_be_cancelled_by_customer(self):
         # Покупатель отменяет заказ только пока менеджер его не подтвердил.
+        # Оплаченный заказ сюда не попадает: возврат денег — операция менеджера.
+        return self.status == self.Status.NEW
+
+    @property
+    def can_be_paid_by_customer(self):
+        """Оплатить можно только заказ, который ещё не оплачен и не отменён."""
         return self.status == self.Status.NEW
 
 

@@ -17,6 +17,8 @@ GROUPS = {
         "orders.view_promocode",
         "orders.add_promocode",
         "orders.change_promocode",
+        # Платежи (доработка №8) менеджер только смотрит: их создаёт шлюз.
+        "payments.view_payment",
         "catalog.view_category",
         "catalog.view_product",
         "catalog.change_product",

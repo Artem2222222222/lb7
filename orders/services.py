@@ -152,8 +152,12 @@ def place_order(
 
 
 @transaction.atomic
-def change_status(order, new_status, *, by, comment=""):
-    """Меняет статус заказа по автомату переходов. Пишет журнал и письмо."""
+def _apply_transition(order, new_status, *, by, comment=""):
+    """Общий код смены статуса: автомат, возврат остатков, журнал и письмо.
+
+    Вызывается только из change_status (менеджер) и mark_paid (шлюз): публичного
+    входа в обход автомата нет.
+    """
     # Статус читаем по свежей заблокированной строке, а не по объекту из памяти вызывающего.
     order = Order.objects.select_for_update().get(pk=order.pk)
     if not order.can_change_to(new_status):
@@ -181,6 +185,27 @@ def change_status(order, new_status, *, by, comment=""):
     transaction.on_commit(partial(send_status_changed, order.pk))
     logger.info("Заказ №%s: %s → %s (%s)", order.pk, old_status, new_status, by)
     return order
+
+
+def change_status(order, new_status, *, by, comment=""):
+    """Меняет статус заказа по автомату переходов. Пишет журнал и письмо."""
+    # «Оплачен» ставит только подтверждённый webhook шлюза: иначе менеджер мог бы
+    # подтвердить неоплаченный заказ и в базе не было бы ни одной записи Payment.
+    if new_status == Order.Status.PAID:
+        raise OrderError(
+            "Статус «Оплачен» ставит только платёжный шлюз: оплатите заказ по ссылке "
+            "«Оплатить» в карточке заказа."
+        )
+    return _apply_transition(order, new_status, by=by, comment=comment)
+
+
+def mark_paid(order, *, comment="Оплата подтверждена платёжным шлюзом"):
+    """Переводит заказ в «Оплачен» по подписанному webhook'у шлюза.
+
+    Отдельный вход, а не change_status: у платежа нет пользователя-инициатора
+    (changed_by остаётся пустым), а правило перехода то же — из «Нового».
+    """
+    return _apply_transition(order, Order.Status.PAID, by=None, comment=comment)
 
 
 @transaction.atomic
