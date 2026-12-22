@@ -7,6 +7,9 @@
 
 from django.contrib import admin, messages
 
+from payments.admin import PaymentInline
+from payments.models import Payment
+
 from .models import Order, OrderItem, OrderStatusLog, PromoCode
 from .services import OrderError, change_status
 
@@ -17,7 +20,8 @@ class OrderItemInline(admin.TabularInline):
     model = OrderItem
     extra = 0
     can_delete = False
-    readonly_fields = ("product", "product_name", "price", "quantity")
+    # variant_name — снимок: менеджер видит, какой именно вариант купили.
+    readonly_fields = ("product", "product_name", "variant_name", "price", "quantity")
 
     def has_add_permission(self, request, obj=None):
         return False
@@ -61,12 +65,21 @@ def _status_action(status, description):
 
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
-    list_display = ("pk", "created_at", "user", "full_name", "status", "delivery_method", "total")
+    list_display = (
+        "pk",
+        "created_at",
+        "user",
+        "full_name",
+        "status",
+        "is_paid",
+        "delivery_method",
+        "total",
+    )
     list_filter = ("status", "delivery_method", "created_at")
     list_select_related = ("user",)
     search_fields = ("pk", "full_name", "phone", "email", "user__username")
     date_hierarchy = "created_at"
-    inlines = [OrderItemInline, OrderStatusLogInline]
+    inlines = [OrderItemInline, OrderStatusLogInline, PaymentInline]
     # Статус в readonly_fields: иначе менеджер поставит «Доставлен» новому заказу,
     # минуя проверку переходов, возврат на склад и запись в журнал.
     readonly_fields = (
@@ -86,6 +99,15 @@ class OrderAdmin(admin.ModelAdmin):
         _status_action(Order.Status.DELIVERED, "Отметить доставленными"),
         _status_action(Order.Status.CANCELLED, "Отменить (вернуть товары на склад)"),
     ]
+
+    def get_queryset(self, request):
+        # prefetch: колонка «Оплачен» не должна давать отдельный запрос на каждую строку.
+        return super().get_queryset(request).prefetch_related("payments")
+
+    @admin.display(boolean=True, description="Оплачен")
+    def is_paid(self, obj):
+        """Есть ли у заказа успешный платёж: менеджер видит это прямо в списке."""
+        return any(payment.status == Payment.Status.SUCCEEDED for payment in obj.payments.all())
 
     def has_delete_permission(self, request, obj=None):
         # Заказ не удаляет никто, даже суперпользователь: ошибочный заказ отменяют,

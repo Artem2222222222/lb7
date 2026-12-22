@@ -9,7 +9,8 @@ from django.contrib.postgres.search import (
 )
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
-from django.db.models import Avg, Count, F, Q
+from django.db.models import Avg, Count, F, Min, OuterRef, Q, Subquery, Sum
+from django.db.models.functions import Coalesce
 from django.urls import reverse
 
 
@@ -76,6 +77,26 @@ class ProductQuerySet(models.QuerySet):
             .order_by("-similarity")
         )
 
+    def with_variants_stats(self):
+        """Счётчики вариантов отдельными подзапросами.
+
+        Подзапросы, а не Count/Sum по связи: иначе соединение с reviews (из with_rating)
+        размножило бы строки и сумма остатков оказалась бы завышенной.
+        """
+        all_variants = ProductVariant.objects.filter(product=OuterRef("pk"))
+        active = all_variants.filter(is_active=True)
+        active_stats = active.values("product").annotate(stock=Sum("stock"), price_min=Min("price"))
+        return self.annotate(
+            variants_count=Coalesce(
+                Subquery(
+                    all_variants.values("product").annotate(total=Count("pk")).values("total")
+                ),
+                0,
+            ),
+            variants_stock=Coalesce(Subquery(active_stats.values("stock")), 0),
+            variants_price_min=Subquery(active_stats.values("price_min")),
+        )
+
 
 class Product(models.Model):
     category = models.ForeignKey(
@@ -130,13 +151,78 @@ class Product(models.Model):
 
     @property
     def in_stock(self):
-        return self.stock > 0
+        return self.available_stock > 0
+
+    @property
+    def has_variants(self):
+        """Есть ли у товара варианты вообще (в том числе снятые с продажи).
+
+        Если варианты есть, товар продаётся только ими: собственные price и stock
+        перестают участвовать в продаже. Без вариантов товар работает как в лабе №6.
+        """
+        count = getattr(self, "variants_count", None)
+        if count is None:
+            count = self.variants.count()
+        return count > 0
+
+    @property
+    def available_stock(self):
+        """Доступный остаток: у товара с вариантами — сумма остатков активных вариантов."""
+        if not self.has_variants:
+            return self.stock
+        stock = getattr(self, "variants_stock", None)
+        if stock is None:
+            stock = self.variants.filter(is_active=True).aggregate(total=Sum("stock"))["total"]
+        return stock or 0
 
     @property
     def discount_percent(self):
         if not self.old_price:
             return 0
         return round((1 - self.price / self.old_price) * 100)
+
+
+class ProductVariant(models.Model):
+    """Вариант товара (например «Размер 42, чёрный»).
+
+    Вариант — самостоятельная единица продажи: свой артикул, своя цена и свой остаток.
+    В корзину и в заказ попадает именно вариант; товар остаётся только карточкой каталога.
+    """
+
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name="variants",
+        verbose_name="Товар",
+    )
+    name = models.CharField(
+        "Название варианта",
+        max_length=100,
+        help_text="Например: «14 дюймов, 16 ГБ» или «Чёрный, L»",
+    )
+    sku = models.CharField("Артикул", max_length=32, unique=True)
+    price = models.DecimalField("Цена", max_digits=10, decimal_places=2)
+    stock = models.PositiveIntegerField("Остаток", default=0)
+    is_active = models.BooleanField("Показывать в каталоге", default=True)
+    position = models.PositiveSmallIntegerField("Порядок", default=0)
+
+    class Meta:
+        ordering = ["position", "pk"]
+        verbose_name = "вариант товара"
+        verbose_name_plural = "варианты товара"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["product", "name"], name="one_variant_name_per_product"
+            ),
+            models.CheckConstraint(condition=Q(price__gt=0), name="variant_price_positive"),
+        ]
+
+    def __str__(self):
+        return f"{self.product.name} — {self.name}"
+
+    @property
+    def in_stock(self):
+        return self.stock > 0
 
 
 class Review(models.Model):

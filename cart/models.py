@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
 
@@ -34,20 +35,60 @@ class Cart(models.Model):
 
 
 class CartItem(models.Model):
+    """Позиция корзины. У товара с вариантами позиция привязана к варианту.
+
+    variant = NULL — товар без вариантов: так корзина лабы №6 продолжает работать
+    без единого изменения. Если у товара есть варианты, вариант обязателен.
+    """
+
     cart = models.ForeignKey(Cart, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey("catalog.Product", on_delete=models.CASCADE, related_name="+")
+    variant = models.ForeignKey(
+        "catalog.ProductVariant",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+        verbose_name="Вариант",
+    )
     quantity = models.PositiveIntegerField("Количество", default=1)
 
     class Meta:
         ordering = ["pk"]
         constraints = [
-            models.UniqueConstraint(fields=["cart", "product"], name="one_line_per_product"),
+            # Две частичные проверки вместо одной: в Postgres NULL не равен NULL,
+            # поэтому общий UniqueConstraint перестал бы ловить повтор товара без варианта.
+            models.UniqueConstraint(
+                fields=["cart", "product"],
+                condition=Q(variant__isnull=True),
+                name="one_line_per_product",
+            ),
+            models.UniqueConstraint(
+                fields=["cart", "variant"],
+                condition=Q(variant__isnull=False),
+                name="one_line_per_variant",
+            ),
             models.CheckConstraint(condition=Q(quantity__gte=1), name="cart_quantity_positive"),
         ]
 
     def __str__(self):
-        return f"{self.product} × {self.quantity}"
+        name = f"{self.product} ({self.variant.name})" if self.variant_id else str(self.product)
+        return f"{name} × {self.quantity}"
+
+    def clean(self):
+        # Вариант обязан принадлежать тому же товару: иначе строка корзины противоречива.
+        if self.variant_id and self.variant.product_id != self.product_id:
+            raise ValidationError({"variant": "Вариант относится к другому товару."})
+
+    @property
+    def unit_price(self):
+        """Цена за штуку: у варианта своя цена, у товара без вариантов — его собственная."""
+        return self.variant.price if self.variant_id else self.product.price
+
+    @property
+    def available_stock(self):
+        return self.variant.stock if self.variant_id else self.product.stock
 
     @property
     def total(self):
-        return self.product.price * self.quantity
+        return self.unit_price * self.quantity

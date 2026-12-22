@@ -48,6 +48,7 @@ class Order(models.Model):
 
     class Status(models.TextChoices):
         NEW = "new", "Новый"
+        PAID = "paid", "Оплачен"
         CONFIRMED = "confirmed", "Подтверждён"
         SHIPPED = "shipped", "Передан в доставку"
         DELIVERED = "delivered", "Доставлен"
@@ -58,8 +59,13 @@ class Order(models.Model):
         COURIER = "courier", "Курьер"
 
     # Из какого статуса в какие можно перейти.
+    # Оплата (доработка №8) встроена в цепочку new → paid → confirmed: подтвердить
+    # заказ можно только после успешного платежа. Оплаченный заказ покупатель уже
+    # не отменяет — отмена оплаченного заказа это возврат денег, а его делает
+    # менеджер (Status.PAID → Status.CANCELLED).
     TRANSITIONS = {
-        Status.NEW: {Status.CONFIRMED, Status.CANCELLED},
+        Status.NEW: {Status.PAID, Status.CANCELLED},
+        Status.PAID: {Status.CONFIRMED, Status.CANCELLED},
         Status.CONFIRMED: {Status.SHIPPED, Status.CANCELLED},
         Status.SHIPPED: {Status.DELIVERED},
         Status.DELIVERED: set(),
@@ -123,17 +129,37 @@ class Order(models.Model):
     @property
     def can_be_cancelled_by_customer(self):
         # Покупатель отменяет заказ только пока менеджер его не подтвердил.
+        # Оплаченный заказ сюда не попадает: возврат денег — операция менеджера.
+        return self.status == self.Status.NEW
+
+    @property
+    def can_be_paid_by_customer(self):
+        """Оплатить можно только заказ, который ещё не оплачен и не отменён."""
         return self.status == self.Status.NEW
 
 
 class OrderItem(models.Model):
-    """Позиция заказа: имя и цена сохраняются снимком, а не ссылкой на каталог."""
+    """Позиция заказа: имя и цена сохраняются снимком, а не ссылкой на каталог.
+
+    Вариант (доработка №3) запоминается и ссылкой, и снимком названия: ссылка нужна,
+    чтобы вернуть остаток именно варианту, а снимок — чтобы заказ читался, даже если
+    вариант переименовали или сняли с продажи.
+    """
 
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey(
         "catalog.Product", on_delete=models.PROTECT, related_name="order_items"
     )
+    variant = models.ForeignKey(
+        "catalog.ProductVariant",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="order_items",
+        verbose_name="Вариант",
+    )
     product_name = models.CharField("Товар", max_length=200)
+    variant_name = models.CharField("Вариант товара", max_length=100, blank=True)
     price = models.DecimalField("Цена", max_digits=10, decimal_places=2)
     quantity = models.PositiveIntegerField("Количество")
 
@@ -142,6 +168,8 @@ class OrderItem(models.Model):
         verbose_name_plural = "позиции заказа"
 
     def __str__(self):
+        if self.variant_name:
+            return f"{self.product_name} ({self.variant_name}) × {self.quantity}"
         return f"{self.product_name} × {self.quantity}"
 
     @property

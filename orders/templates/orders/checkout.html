@@ -14,7 +14,7 @@
     <ul class="list-group mb-2">
       {% for item in items %}
         <li class="list-group-item d-flex justify-content-between">
-          <span>{{ item.product.name }} × {{ item.quantity }}</span>
+          <span>{{ item.product.name }}{% if item.variant %} — {{ item.variant.name }}{% endif %} × {{ item.quantity }}</span>
           <span>{{ item.total|floatformat:"2g" }} ₽</span>
         </li>
       {% endfor %}

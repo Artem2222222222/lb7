@@ -22,6 +22,7 @@ from catalog.models import Category, Product
 from orders.management.commands.setup_groups import GROUPS
 from orders.models import Order, PromoCode
 from orders.validators import PHONE_ERROR
+from payments.models import Payment
 
 User = get_user_model()
 
@@ -228,11 +229,39 @@ class CustomerAccountTests(StorefrontTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Отменить заказ")
 
+    def test_pay_link_is_shown_only_while_the_order_waits_for_payment(self):
+        order = self.make_order(user=self.user)
+        self.client.force_login(self.user)
+
+        response = self.client.get(order.get_absolute_url())
+        self.assertContains(response, reverse("payments:gateway", args=[order.pk]))
+        self.assertContains(response, "Оплатить заказ")
+
+        paid = self.make_order(user=self.user, status=Order.Status.PAID)
+        response = self.client.get(paid.get_absolute_url())
+        self.assertNotContains(response, reverse("payments:gateway", args=[paid.pk]))
+
     def test_cancel_button_is_hidden_after_confirmation(self):
         order = self.make_order(user=self.user, status=Order.Status.CONFIRMED)
         self.client.force_login(self.user)
         response = self.client.get(order.get_absolute_url())
         self.assertNotContains(response, "Отменить заказ")
+
+    def test_cancel_button_is_hidden_for_a_paid_order(self):
+        order = self.make_order(user=self.user, status=Order.Status.PAID)
+        self.client.force_login(self.user)
+        response = self.client.get(order.get_absolute_url())
+        self.assertNotContains(response, "Отменить заказ")
+
+    def test_customer_cannot_cancel_a_paid_order(self):
+        order = self.make_order(user=self.user, status=Order.Status.PAID)
+        self.client.force_login(self.user)
+
+        response = self.client.post(reverse("orders:cancel", args=[order.pk]), follow=True)
+
+        self.assertContains(response, "уже в работе")
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.PAID)
 
     def test_customer_cancels_order_through_the_interface(self):
         self.client.force_login(self.user)
@@ -283,9 +312,9 @@ class ManagerPanelTests(StorefrontTestCase):
     def test_setup_groups_is_idempotent(self):
         out = StringIO()
         call_command("setup_groups", stdout=out)
-        self.assertIn("Менеджеры магазина: прав 12", out.getvalue())
+        self.assertIn("Менеджеры магазина: прав 13", out.getvalue())
         self.assertEqual(Group.objects.filter(name=MANAGER_GROUP).count(), 1)
-        self.assertEqual(Group.objects.get(name=MANAGER_GROUP).permissions.count(), 12)
+        self.assertEqual(Group.objects.get(name=MANAGER_GROUP).permissions.count(), 13)
 
     def test_manager_permissions_are_exactly_what_the_case_requires(self):
         self.assertTrue(self.manager.has_perm("orders.change_order"))
@@ -293,6 +322,9 @@ class ManagerPanelTests(StorefrontTestCase):
         self.assertFalse(self.manager.has_perm("employees.view_employee"))
         self.assertFalse(self.manager.has_perm("auth.view_user"))
         self.assertFalse(self.manager.has_perm("cart.view_cart"))
+        # Платежи менеджер только смотрит: их создаёт шлюз.
+        self.assertTrue(self.manager.has_perm("payments.view_payment"))
+        self.assertFalse(self.manager.has_perm("payments.change_payment"))
 
     def test_anonymous_is_redirected_from_manager_panel(self):
         response = self.client.get(reverse("admin:orders_order_changelist"))
@@ -323,7 +355,8 @@ class ManagerPanelTests(StorefrontTestCase):
         )
 
     def test_manager_confirms_order_through_admin_action(self):
-        order = self.make_order(user=self.user)
+        # Подтвердить можно только оплаченный заказ (доработка №8).
+        order = self.make_order(user=self.user, status=Order.Status.PAID)
         self.client.force_login(self.manager)
 
         response = self.client.post(
@@ -338,6 +371,51 @@ class ManagerPanelTests(StorefrontTestCase):
         self.assertEqual(log.changed_by, self.manager)
         self.assertEqual(log.comment, "Через панель менеджера")
         self.assertContains(response, "Обновлено заказов: 1")
+
+    def test_manager_cancels_a_paid_order_through_admin_action(self):
+        order = self.make_order(user=self.user, status=Order.Status.PAID)
+        self.client.force_login(self.manager)
+
+        response = self.client.post(
+            reverse("admin:orders_order_changelist"),
+            {"action": "mark_cancelled", "_selected_action": [str(order.pk)]},
+            follow=True,
+        )
+
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+        self.assertContains(response, "Обновлено заказов: 1")
+
+    def test_manager_sees_payment_details_on_the_order_page(self):
+        order = self.make_order(user=self.user, status=Order.Status.PAID)
+        Payment.objects.create(
+            order=order,
+            amount=Decimal("1000"),
+            external_id="gw-admin-1",
+            status=Payment.Status.SUCCEEDED,
+        )
+        self.client.force_login(self.manager)
+
+        response = self.client.get(reverse("admin:orders_order_change", args=[order.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Платежи")
+        self.assertContains(response, "gw-admin-1")
+
+    def test_manager_changelist_marks_a_paid_order(self):
+        order = self.make_order(user=self.user, status=Order.Status.PAID)
+        Payment.objects.create(
+            order=order,
+            amount=Decimal("1000"),
+            external_id="gw-admin-2",
+            status=Payment.Status.SUCCEEDED,
+        )
+        self.client.force_login(self.manager)
+
+        response = self.client.get(reverse("admin:orders_order_changelist"))
+
+        self.assertContains(response, "Оплачен")
+        self.assertContains(response, "icon-yes.svg")
 
     def test_manager_cannot_jump_over_a_status(self):
         order = self.make_order(user=self.user)

@@ -20,6 +20,7 @@ class ProductListView(ListView):
             Product.objects.active()
             .select_related("category")
             .with_rating()
+            .with_variants_stats()
             .order_by("-created_at")  # Meta.ordering не действует на запросы с GROUP BY
         )
         self.filterset = ProductFilter(self.request.GET, queryset=queryset)
@@ -47,7 +48,12 @@ class ProductDetailView(DetailView):
     context_object_name = "product"
 
     def get_queryset(self):
-        return Product.objects.active().select_related("category__parent").with_rating()
+        return (
+            Product.objects.active()
+            .select_related("category__parent")
+            .with_rating()
+            .with_variants_stats()
+        )
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -57,6 +63,8 @@ class ProductDetailView(DetailView):
             user.is_authenticated and not self.object.reviews.filter(author=user).exists()
         )
         context["review_form"] = ReviewForm()
+        # Варианты в продаже: покупатель выбирает один из них, а не товар целиком.
+        context["variants"] = self.object.variants.filter(is_active=True)
         return context
 
 

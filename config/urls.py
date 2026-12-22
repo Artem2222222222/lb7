@@ -38,6 +38,9 @@ urlpatterns = [
     path("accounts/", include("django.contrib.auth.urls")),
     path("cart/", include("cart.urls")),
     path("orders/", include("orders.urls")),
+    # Платёжный шлюз: /payments/webhook/ принимает результат оплаты, /payments/gateway/
+    # отдаёт страницу-заглушку, с которой покупатель платит.
+    path("payments/", include("payments.urls")),
     # Витрина — главная страница сайта, поэтому она стоит последней.
     path("", include("catalog.urls")),
 ]

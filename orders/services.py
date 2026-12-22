@@ -7,7 +7,7 @@ from functools import partial
 from django.db import transaction
 from django.db.models import F
 
-from catalog.models import Product
+from catalog.models import Product, ProductVariant
 
 from .models import Order, OrderItem, OrderStatusLog, PromoCode
 from .notifications import send_order_placed, send_status_changed
@@ -38,6 +38,12 @@ def delivery_cost_for(method, amount):
     return Decimal("0")
 
 
+def _unit_price(item, products, variants):
+    """Цена позиции: у варианта своя цена, у товара без вариантов — цена товара."""
+    variant = variants.get(item.variant_id) if item.variant_id else None
+    return variant.price if variant is not None else products[item.product_id].price
+
+
 @transaction.atomic
 def place_order(
     *, user, cart, delivery_method, full_name, phone, email, address="", comment="", promo_code=""
@@ -47,7 +53,7 @@ def place_order(
     Исключение OrderError откатывает транзакцию целиком: ни заказ, ни списание остатков,
     ни письмо не остаются.
     """
-    items = list(cart.items.all())
+    items = list(cart.items.select_related("variant"))
     if not items:
         raise OrderError("Корзина пуста.")
     # Ограничение базы courier_order_has_address иначе поймало бы это IntegrityError'ом,
@@ -63,15 +69,35 @@ def place_order(
         .filter(pk__in=[item.product_id for item in items])
         .order_by("pk")
     }
+    # Варианты блокируем так же: остаток списывается по варианту, а не по товару.
+    variant_ids = [item.variant_id for item in items if item.variant_id]
+    variants = {
+        v.pk: v
+        for v in ProductVariant.objects.select_for_update()
+        .filter(pk__in=variant_ids)
+        .order_by("pk")
+    }
     for item in items:
         product = products[item.product_id]
+        variant = variants.get(item.variant_id) if item.variant_id else None
+        if item.variant_id and variant is None:
+            raise OrderError(f"Вариант товара «{product.name}» больше не доступен.")
         if not product.is_active:
             raise OrderError(f"Товар «{product.name}» снят с продажи.")
-        if product.stock < item.quantity:
-            raise OrderError(f"Товара «{product.name}» осталось только {product.stock} шт.")
+        if variant is not None and not variant.is_active:
+            raise OrderError(f"Вариант «{variant.name}» товара «{product.name}» снят с продажи.")
+        # Остаток конкретного варианта: наличие других вариантов покупку не разрешает.
+        available = variant.stock if variant is not None else product.stock
+        if available < item.quantity:
+            if variant is not None:
+                raise OrderError(
+                    f"Варианта «{variant.name}» товара «{product.name}» "
+                    f"осталось только {available} шт."
+                )
+            raise OrderError(f"Товара «{product.name}» осталось только {available} шт.")
 
     promo = get_valid_promo(promo_code, lock=True) if promo_code.strip() else None
-    subtotal = sum(products[item.product_id].price * item.quantity for item in items)
+    subtotal = sum(_unit_price(item, products, variants) * item.quantity for item in items)
     discount = Decimal("0")
     if promo:
         discount = (subtotal * promo.discount_percent / 100).quantize(Decimal("0.01"))
@@ -96,14 +122,21 @@ def place_order(
         OrderItem(
             order=order,
             product=products[item.product_id],
+            variant=variants.get(item.variant_id) if item.variant_id else None,
             product_name=products[item.product_id].name,
-            price=products[item.product_id].price,
+            variant_name=variants[item.variant_id].name if item.variant_id else "",
+            price=_unit_price(item, products, variants),
             quantity=item.quantity,
         )
         for item in items
     )
     for item in items:
-        Product.objects.filter(pk=item.product_id).update(stock=F("stock") - item.quantity)
+        if item.variant_id:
+            ProductVariant.objects.filter(pk=item.variant_id).update(
+                stock=F("stock") - item.quantity
+            )
+        else:
+            Product.objects.filter(pk=item.product_id).update(stock=F("stock") - item.quantity)
     if promo:
         PromoCode.objects.filter(pk=promo.pk).update(used_count=F("used_count") + 1)
 
@@ -119,8 +152,12 @@ def place_order(
 
 
 @transaction.atomic
-def change_status(order, new_status, *, by, comment=""):
-    """Меняет статус заказа по автомату переходов. Пишет журнал и письмо."""
+def _apply_transition(order, new_status, *, by, comment=""):
+    """Общий код смены статуса: автомат, возврат остатков, журнал и письмо.
+
+    Вызывается только из change_status (менеджер) и mark_paid (шлюз): публичного
+    входа в обход автомата нет.
+    """
     # Статус читаем по свежей заблокированной строке, а не по объекту из памяти вызывающего.
     order = Order.objects.select_for_update().get(pk=order.pk)
     if not order.can_change_to(new_status):
@@ -130,8 +167,14 @@ def change_status(order, new_status, *, by, comment=""):
         )
     if new_status == Order.Status.CANCELLED:
         # Отмена возвращает товары на склад: остатки не должны «сгорать».
+        # Для позиции с вариантом возврат идёт в остаток этого варианта.
         for item in order.items.all():
-            Product.objects.filter(pk=item.product_id).update(stock=F("stock") + item.quantity)
+            if item.variant_id:
+                ProductVariant.objects.filter(pk=item.variant_id).update(
+                    stock=F("stock") + item.quantity
+                )
+            else:
+                Product.objects.filter(pk=item.product_id).update(stock=F("stock") + item.quantity)
 
     old_status = order.status
     order.status = new_status
@@ -142,6 +185,27 @@ def change_status(order, new_status, *, by, comment=""):
     transaction.on_commit(partial(send_status_changed, order.pk))
     logger.info("Заказ №%s: %s → %s (%s)", order.pk, old_status, new_status, by)
     return order
+
+
+def change_status(order, new_status, *, by, comment=""):
+    """Меняет статус заказа по автомату переходов. Пишет журнал и письмо."""
+    # «Оплачен» ставит только подтверждённый webhook шлюза: иначе менеджер мог бы
+    # подтвердить неоплаченный заказ и в базе не было бы ни одной записи Payment.
+    if new_status == Order.Status.PAID:
+        raise OrderError(
+            "Статус «Оплачен» ставит только платёжный шлюз: оплатите заказ по ссылке "
+            "«Оплатить» в карточке заказа."
+        )
+    return _apply_transition(order, new_status, by=by, comment=comment)
+
+
+def mark_paid(order, *, comment="Оплата подтверждена платёжным шлюзом"):
+    """Переводит заказ в «Оплачен» по подписанному webhook'у шлюза.
+
+    Отдельный вход, а не change_status: у платежа нет пользователя-инициатора
+    (changed_by остаётся пустым), а правило перехода то же — из «Нового».
+    """
+    return _apply_transition(order, Order.Status.PAID, by=None, comment=comment)
 
 
 @transaction.atomic
