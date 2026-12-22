@@ -21,6 +21,7 @@ from cart.services import add_to_cart
 from catalog.models import Category, Product
 from orders.management.commands.setup_groups import GROUPS
 from orders.models import Order, PromoCode
+from orders.validators import PHONE_ERROR
 
 User = get_user_model()
 
@@ -121,6 +122,27 @@ class CheckoutViewTests(StorefrontTestCase):
         self.assertFormError(
             response.context["form"], "address", "Для доставки курьером укажите адрес."
         )
+        self.assertFalse(Order.objects.exists())
+
+    def test_phone_is_normalized_before_saving(self):
+        self.client.force_login(self.user)
+        self.fill_cart(2)
+
+        response = self.place_order_via_ui(phone="8 (913) 123-45-67")
+
+        order = Order.objects.get()
+        self.assertRedirects(response, order.get_absolute_url())
+        # В базе — канонический вид, а не то, что набрал покупатель.
+        self.assertEqual(order.phone, "+79131234567")
+
+    def test_invalid_phone_shows_field_error(self):
+        self.client.force_login(self.user)
+        self.fill_cart(2)
+        response = self.client.post(
+            reverse("orders:checkout"), self.checkout_data(phone="звонить после 18")
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFormError(response.context["form"], "phone", PHONE_ERROR)
         self.assertFalse(Order.objects.exists())
 
     def test_full_purchase_from_cart_page(self):
