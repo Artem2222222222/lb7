@@ -17,6 +17,7 @@ from rest_framework.test import APIClient, APITestCase
 
 from catalog.models import Category, Product
 from orders.models import Order, PromoCode
+from orders.validators import PHONE_ERROR
 
 User = get_user_model()
 
@@ -59,7 +60,7 @@ class OrderApiTests(APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         data = {
             "full_name": "Покупатель",
-            "phone": "+7913",
+            "phone": "8 (913) 000-00-00",
             "email": "b@example.com",
             "delivery_method": "pickup",
         }
@@ -92,7 +93,7 @@ class OrderApiTests(APITestCase):
             "/api/orders/",
             {
                 "full_name": "Покупатель",
-                "phone": "+7913",
+                "phone": "8 (913) 000-00-00",
                 "email": "b@example.com",
                 "delivery_method": "courier",
             },
@@ -106,7 +107,7 @@ class OrderApiTests(APITestCase):
             "/api/orders/",
             {
                 "full_name": "Покупатель",
-                "phone": "+7913",
+                "phone": "8 (913) 000-00-00",
                 "email": "b@example.com",
                 "delivery_method": "courier",
                 "address": "ул. Каменская, 56",
@@ -115,6 +116,8 @@ class OrderApiTests(APITestCase):
         )
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(response.data["total"], "2500.00")  # 2000 + 500 доставка
+        # Номер сохранён нормализованным, а не так, как его ввёл клиент.
+        self.assertEqual(response.data["phone"], "+79130000000")
         self.assertEqual(response.data["items"][0]["product_name"], "Чистый код")
         # Журнал: заказ оформлен, смена статуса — автором заказа.
         self.assertEqual(len(response.data["history"]), 1)
@@ -195,7 +198,7 @@ class OrderApiTests(APITestCase):
             "/api/orders/",
             {
                 "full_name": "Покупатель",
-                "phone": "+7913",
+                "phone": "8 (913) 000-00-00",
                 "email": "b@example.com",
                 "delivery_method": "pickup",
             },
@@ -203,6 +206,27 @@ class OrderApiTests(APITestCase):
         )
         self.assertEqual(response.status_code, 400, response.data)
         self.assertEqual(response.data["detail"], "Корзина пуста.")
+
+    def test_invalid_phone_is_rejected_by_the_api(self):
+        self.client.force_authenticate(self.buyer)
+        cart = self.client.post("/api/cart/items/", {"product": self.book.pk, "quantity": 1})
+        self.assertEqual(cart.status_code, 200, cart.data)
+
+        response = self.client.post(
+            "/api/orders/",
+            {
+                "full_name": "Покупатель",
+                "phone": "звонить после 18",
+                "email": "b@example.com",
+                "delivery_method": "pickup",
+            },
+            format="json",
+        )
+
+        # Django ValidationError, не переведённая в DRF, дала бы 500 вместо 400.
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(response.data["phone"], [PHONE_ERROR])
+        self.assertFalse(Order.objects.exists())
 
     def test_customer_can_cancel_own_order(self):
         order_id = self.buy(self.buyer)

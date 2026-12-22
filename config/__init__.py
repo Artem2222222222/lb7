@@ -4,4 +4,4 @@
 (vX.Y.Z) и в теге образа shop-web:X.Y.Z. Её показывает /healthz/.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
