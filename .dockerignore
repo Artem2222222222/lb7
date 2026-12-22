@@ -6,8 +6,17 @@ venv
 __pycache__
 *.py[cod]
 .env
+.env.*
 .tmp
 *.sqlite3
 .pytest_cache
 .ruff_cache
 docs
+# Закрытый ключ сертификата, дампы базы и собранная статика в образ не нужны
+nginx/certs
+backups
+staticfiles
+media
+# Артефакты прогонов тестов и покрытия в образ не нужны
+.coverage
+htmlcov

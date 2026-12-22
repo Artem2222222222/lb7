@@ -20,8 +20,9 @@ services:
     restart: unless-stopped
     build:
       context: .
-      args:
-        REQUIREMENTS: requirements/dev.txt
+      # Собираем этап dev многоэтапного Dockerfile: dev-зависимости есть,
+      # продакшен-сборка остаётся отдельным этапом.
+      target: dev
     command: python manage.py runserver 0.0.0.0:8000
     volumes:
       # Код монтируется с хоста: правки видны в контейнере без пересборки.
