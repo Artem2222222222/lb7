@@ -21,7 +21,11 @@ from django.contrib import admin
 from django.urls import include, path
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
+from config.health import healthz
+
 urlpatterns = [
+    # Проверка живости: её дёргает healthcheck контейнера и балансировщик.
+    path("healthz/", healthz, name="healthz"),
     path("admin/", admin.site.urls),
     path("api/", include("employees.urls")),
     path("api/catalog/", include("catalog.api")),

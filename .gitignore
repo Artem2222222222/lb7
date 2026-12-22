@@ -17,6 +17,12 @@ media/
 .env
 .env.*
 !.env.example
+.env.prod
+!.env.prod.example
+
+# Стенд: закрытый ключ самоподписанного сертификата и резервные копии базы
+nginx/certs/
+backups/
 
 # Редакторы
 .idea/

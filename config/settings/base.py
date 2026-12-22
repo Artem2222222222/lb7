@@ -163,6 +163,10 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 
+# Куда collectstatic складывает файлы для отдачи через nginx. В контейнере это
+# общий с nginx volume, поэтому путь фиксированный и не зависит от DEBUG.
+STATIC_ROOT = BASE_DIR / "staticfiles"
+
 # Загруженные пользователем файлы: фото товаров.
 # Без MEDIA_ROOT Django складывал бы их в корень проекта.
 MEDIA_URL = "media/"
