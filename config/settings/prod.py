@@ -9,6 +9,9 @@ CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
 # Django стоит за nginx: HTTPS терминируется на прокси.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_SSL_REDIRECT = True
+# healthcheck ходит внутри docker-сети по HTTP и без заголовка X-Forwarded-Proto:
+# без этого исключения Django отвечал бы 301 и проверка живости не проходила бы.
+SECURE_REDIRECT_EXEMPT = [r"^healthz/$"]
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 SECURE_HSTS_SECONDS = 60
