@@ -25,6 +25,18 @@
     <button class="btn btn-outline-danger" onclick="return confirm('Отменить заказ?')">Отменить заказ</button>
   </form>
 {% endif %}
+{% if order.can_be_paid_by_customer %}
+  <a class="btn btn-primary" href="{% url 'payments:gateway' order.pk %}">Оплатить заказ</a>
+{% endif %}
+{% if order.payments.all %}
+<h2 class="h5 mt-4">Оплата</h2>
+<ul>
+  {% for payment in order.payments.all %}
+    <li>{{ payment.created_at|date:"d.m.Y H:i" }} — {{ payment.get_method_display }},
+      {{ payment.amount|floatformat:"2g" }} ₽: {{ payment.get_status_display }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
 <h2 class="h5 mt-4">История</h2>
 <ul>
   {% for entry in order.history.all %}

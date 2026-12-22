@@ -22,6 +22,7 @@ from orders.services import (
     change_status,
     delivery_cost_for,
     get_valid_promo,
+    mark_paid,
     place_order,
 )
 
@@ -209,11 +210,16 @@ class PromoCodeTests(OrderTestCase):
 class StatusWorkflowTests(OrderTestCase):
     def test_allowed_transitions(self):
         order = self.make_order()
-        self.assertTrue(order.can_change_to(Order.Status.CONFIRMED))
+        # Оплата (доработка №8) стоит между «Новым» и «Подтверждённым»: подтвердить
+        # неоплаченный заказ нельзя.
+        self.assertTrue(order.can_change_to(Order.Status.PAID))
+        self.assertFalse(order.can_change_to(Order.Status.CONFIRMED))
         self.assertTrue(order.can_change_to(Order.Status.CANCELLED))
         self.assertFalse(order.can_change_to(Order.Status.SHIPPED))
         self.assertFalse(order.can_change_to(Order.Status.DELIVERED))
 
+        order = mark_paid(order)
+        self.assertTrue(order.can_change_to(Order.Status.CONFIRMED))
         order = change_status(order, Order.Status.CONFIRMED, by=self.manager)
         self.assertTrue(order.can_change_to(Order.Status.SHIPPED))
         order = change_status(order, Order.Status.SHIPPED, by=self.manager)
@@ -221,6 +227,14 @@ class StatusWorkflowTests(OrderTestCase):
         order = change_status(order, Order.Status.DELIVERED, by=self.manager)
         self.assertEqual(order.TRANSITIONS[Order.Status.DELIVERED], set())
         self.assertFalse(order.can_change_to(Order.Status.CANCELLED))
+
+    def test_paid_status_is_set_only_by_the_payment_service(self):
+        order = self.make_order()
+        with self.assertRaisesMessage(OrderError, "ставит только платёжный шлюз"):
+            change_status(order, Order.Status.PAID, by=self.manager)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.NEW)
+        self.assertFalse(order.history.exists())
 
     def test_illegal_transition_raises_and_changes_nothing(self):
         order = self.make_order()
@@ -232,12 +246,13 @@ class StatusWorkflowTests(OrderTestCase):
 
     def test_status_log_records_who_and_why(self):
         order = self.make_order()
-        change_status(order, Order.Status.CONFIRMED, by=self.manager, comment="Оплата получена")
-        log = order.history.get()
-        self.assertEqual(log.from_status, Order.Status.NEW)
+        mark_paid(order)
+        change_status(order, Order.Status.CONFIRMED, by=self.manager, comment="Созвонились")
+        log = order.history.get(to_status=Order.Status.CONFIRMED)
+        self.assertEqual(log.from_status, Order.Status.PAID)
         self.assertEqual(log.to_status, Order.Status.CONFIRMED)
         self.assertEqual(log.changed_by, self.manager)
-        self.assertEqual(log.comment, "Оплата получена")
+        self.assertEqual(log.comment, "Созвонились")
 
     def test_cancel_from_new_returns_stock(self):
         order = self.place(quantity=2)
@@ -255,14 +270,34 @@ class StatusWorkflowTests(OrderTestCase):
         self.kettle.refresh_from_db()
         self.assertEqual(self.kettle.stock, 3)
 
+        mark_paid(order)
         change_status(order, Order.Status.CONFIRMED, by=self.manager)
         change_status(order, Order.Status.CANCELLED, by=self.manager)
 
         self.kettle.refresh_from_db()
         # Отмена из любого разрешённого статуса возвращает товар на склад.
         self.assertEqual(self.kettle.stock, 5)
-        # Три записи журнала: оформление, подтверждение, отмена.
-        self.assertEqual(order.history.count(), 3)
+        # Четыре записи журнала: оформление, оплата, подтверждение, отмена.
+        self.assertEqual(order.history.count(), 4)
+
+    def test_customer_cannot_cancel_a_paid_order_but_manager_can(self):
+        order = self.place(quantity=2)
+        mark_paid(order)
+        order.refresh_from_db()
+
+        self.assertFalse(order.can_be_cancelled_by_customer)
+        with self.assertRaisesMessage(OrderError, "уже в работе"):
+            cancel_by_customer(order, self.user)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.PAID)
+
+        change_status(order, Order.Status.CANCELLED, by=self.manager)
+
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+        # Отмена оплаченного заказа менеджером возвращает товар на склад.
+        self.kettle.refresh_from_db()
+        self.assertEqual(self.kettle.stock, 5)
 
     def test_customer_cancels_only_own_new_order(self):
         order = self.place(quantity=1)
@@ -281,8 +316,9 @@ class StatusWorkflowTests(OrderTestCase):
             cancel_by_customer(order, self.manager)
 
     def test_stale_object_does_not_defeat_the_workflow(self):
-        # Покупатель держит в памяти объект со статусом «Новый», а менеджер уже подтвердил заказ.
+        # Покупатель держит в памяти объект «Нового» заказа, а заказ уже оплачен и подтверждён.
         stale = self.make_order()
+        mark_paid(stale)
         change_status(stale, Order.Status.CONFIRMED, by=self.manager)
         self.assertEqual(stale.status, Order.Status.NEW)
 
@@ -310,6 +346,7 @@ class NotificationTests(OrderTestCase):
 
     def test_status_change_sends_email(self):
         order = self.place(quantity=1)
+        mark_paid(order)
         mail.outbox.clear()
         with self.captureOnCommitCallbacks(execute=True):
             change_status(order, Order.Status.CONFIRMED, by=self.manager)

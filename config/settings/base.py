@@ -55,6 +55,7 @@ INSTALLED_APPS = [
     "catalog",
     "cart",
     "orders",
+    "payments",
 ]
 
 # На пользователя ссылаемся только через эту настройку или get_user_model().
@@ -188,6 +189,12 @@ MAILERS = {
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Магазин <shop@example.com>")
 
 
+# Оплата (доработка №8). Секрет подписи webhook'ов платёжного шлюза живёт только
+# в окружении: значение по умолчанию нужно лишь для того, чтобы dev-стенд и тесты
+# поднимались без лишних шагов, на реальном стенде переменная задаётся в .env.
+PAYMENT_SECRET = env("PAYMENT_SECRET", default="dev-payment-secret-change-me")
+
+
 # Логирование. Уровень приложения меняется переменной LOG_LEVEL без правки кода.
 LOG_LEVEL = env("LOG_LEVEL", default="INFO")
 
@@ -216,5 +223,6 @@ LOGGING = {
         "employees": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
         "cart": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
         "orders": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
+        "payments": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
     },
 }

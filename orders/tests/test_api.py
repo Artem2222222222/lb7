@@ -17,7 +17,9 @@ from rest_framework.test import APIClient, APITestCase
 
 from catalog.models import Category, Product
 from orders.models import Order, PromoCode
+from orders.services import mark_paid
 from orders.validators import PHONE_ERROR
+from payments.tests.helpers import post_webhook, webhook_payload
 
 User = get_user_model()
 
@@ -162,6 +164,8 @@ class OrderApiTests(APITestCase):
 
     def test_only_manager_can_change_status(self):
         order_id = self.buy(self.buyer)
+        # Доработка №8: подтвердить можно только оплаченный заказ, поэтому сначала платёж.
+        mark_paid(Order.objects.get(pk=order_id))
         url = f"/api/orders/{order_id}/status/"
 
         self.client.force_authenticate(self.buyer)
@@ -175,9 +179,11 @@ class OrderApiTests(APITestCase):
         )
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(Order.objects.get(pk=order_id).status, "confirmed")
-        # В журнале: оформление заказа покупателем и подтверждение менеджером.
-        self.assertEqual(len(response.data["history"]), 2)
-        self.assertEqual(response.data["history"][1]["changed_by"], "manager")
+        # В журнале: оформление, оплата шлюзом и подтверждение менеджером.
+        self.assertEqual(len(response.data["history"]), 3)
+        self.assertEqual(response.data["history"][1]["to_status"], "paid")
+        self.assertIsNone(response.data["history"][1]["changed_by"])
+        self.assertEqual(response.data["history"][2]["changed_by"], "manager")
 
         # Недопустимый переход по автомату статусов — 400 с текстом.
         response = self.client.post(url, {"status": "new"}, format="json")
@@ -188,9 +194,39 @@ class OrderApiTests(APITestCase):
         order_id = self.buy(self.buyer)
         self.client.force_authenticate(self.manager)
         self.assertEqual(self.client.get("/api/orders/", {"status": "new"}).data["count"], 1)
+        mark_paid(Order.objects.get(pk=order_id))
         self.client.post(f"/api/orders/{order_id}/status/", {"status": "confirmed"}, format="json")
         self.assertEqual(self.client.get("/api/orders/", {"status": "new"}).data["count"], 0)
         self.assertEqual(self.client.get("/api/orders/", {"status": "confirmed"}).data["count"], 1)
+
+    def test_manager_cannot_mark_an_order_paid_through_the_api(self):
+        order_id = self.buy(self.buyer)
+        self.client.force_authenticate(self.manager)
+
+        response = self.client.post(
+            f"/api/orders/{order_id}/status/", {"status": "paid"}, format="json"
+        )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("платёжный шлюз", response.data["detail"])
+        self.assertEqual(Order.objects.get(pk=order_id).status, "new")
+
+    def test_order_response_shows_the_payment_state(self):
+        order_id = self.buy(self.buyer)
+        self.client.force_authenticate(self.buyer)
+
+        data = self.client.get(f"/api/orders/{order_id}/").data
+        self.assertIsNone(data["payment_status"])
+        self.assertEqual(data["payments"], [])
+        self.assertEqual(data["payment_url"], f"http://testserver/payments/gateway/{order_id}/")
+
+        post_webhook(self.client, webhook_payload(Order.objects.get(pk=order_id)))
+
+        data = self.client.get(f"/api/orders/{order_id}/").data
+        self.assertEqual(data["status"], "paid")
+        self.assertEqual(data["payment_status"], "succeeded")
+        self.assertIsNone(data["payment_url"])
+        self.assertEqual(data["payments"][0]["external_id"], "gw-test-1")
 
     def test_checkout_without_cart_is_a_validation_error(self):
         self.client.force_authenticate(self.buyer)

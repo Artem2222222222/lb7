@@ -40,9 +40,9 @@ class OrderViewSet(
     filterset_fields = ["status"]
 
     def get_queryset(self):
-        queryset = Order.objects.prefetch_related("items", "history__changed_by").select_related(
-            "promo_code"
-        )
+        queryset = Order.objects.prefetch_related(
+            "items", "history__changed_by", "payments"
+        ).select_related("promo_code")
         if self.request.user.has_perm("orders.view_order"):
             return queryset  # менеджер видит все заказы
         # Чужой заказ отдаёт 404, как и в HTML-части: чужого заказа для покупателя не существует.
